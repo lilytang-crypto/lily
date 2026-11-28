@@ -1,0 +1,19 @@
+{
+  "id": "./",
+  "name": "麻糖的企鹅小窝",
+  "short_name": "企鹅小窝",
+  "lang": "zh-CN",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#7860b5",
+  "background_color": "#f4f2fa",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
