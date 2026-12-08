@@ -13,6 +13,14 @@ const LEGACY='matang-penguin-v1',DBNAME='matang-penguin-v2',names=['校内语文
 const defaults={version:2,records:[],spent:0,items:[],outfit:'',rules:[10,10,5,20,5,5,20,10,5,10],rewards:[['小点心',30],['自选课外书',100],['绘画用品',150],['亲子电影',300]],noon:'课外班作业',noonPlans:{},works:{},taskModes:{},templates:[],events:[],chests:[],fish:0,petExperience:0,owned:[],holiday:false,pinHash:'',mistakes:[]};
 const $=id=>document.getElementById(id),esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const clone=x=>JSON.parse(JSON.stringify(x));const uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2);const day=(d=new Date())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;const dt=d=>new Date(d+'T12:00:00');const weekStart=d=>{let t=dt(d);t.setDate(t.getDate()-(t.getDay()+6)%7);return day(t)};const inWeek=(a,b)=>weekStart(a)===weekStart(b);const fmt=n=>`${Math.floor(n/60)}分${Math.floor(n%60)}秒`;const points=x=>x===sharedGrowth()?x.points:x.records.reduce((a,r)=>a+(Number(r.points)||0),0);const coins=x=>x===sharedGrowth()?x.coins:points(x)-x.spent;
 let s=clone(defaults),db,tab='home',selected=day(),parentUnlocked=false,currentWork=null,busy=false,urls=[],photoBusy=false;
+if(location.protocol==='https:'||location.protocol==='http:'){
+  const url=new URL(location.href),requested=url.searchParams.get('taskDate');
+  if(validNoonDate(requested)&&requested<=day()){
+    selected=requested;
+    url.searchParams.delete('taskDate');
+    try{window.history.replaceState(null,'',url.href)}catch{}
+  }
+}
 function toast(t){$('toast').textContent=t;$('toast').classList.remove('hidden');clearTimeout(toast.t);toast.t=setTimeout(()=>$('toast').classList.add('hidden'),3000)}
 function normalize(raw){let x={...clone(defaults),...raw,version:2};if(!x.noonPlans||Array.isArray(x.noonPlans)||typeof x.noonPlans!=='object'||!Object.entries(x.noonPlans).every(([date,list])=>validNoonDate(date)&&validNoonList(list)))throw Error('中午清单格式错误');for(const k of ['records','items','rewards','templates','events','chests','owned','mistakes'])if(!Array.isArray(x[k]))throw Error('备份中的 '+k+' 格式错误');x.rules=defaults.rules.map((v,i)=>{let n=Number(x.rules?.[i]??v);if(!Number.isFinite(n)||n<0||n>10000)throw Error('积分规则无效');return Math.floor(n)});for(let r of x.records){if(!/^\d{4}-\d{2}-\d{2}$/.test(r.date)||!Number.isFinite(Number(r.points))||Number(r.points)<0)throw Error('积分记录无效');r.points=Number(r.points)}for(let r of x.rewards)if(!Array.isArray(r)||typeof r[0]!=='string'||!Number.isFinite(Number(r[1]))||Number(r[1])<=0)throw Error('心愿格式无效');for(let k of ['spent','fish','petExperience'])if(!Number.isFinite(x[k])||x[k]<0)throw Error('余额格式错误');if(!x.works||typeof x.works!=='object'||Array.isArray(x.works))throw Error('作业格式错误');x.records.forEach((r,i)=>{if(!r.rid)r.rid='legacy-'+i});if(x.outfit&&!x.owned.includes(x.outfit))x.owned.push(x.outfit);return x}
 const req=q=>new Promise((res,rej)=>{q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)});
@@ -189,14 +197,14 @@ function makeWork(t,key,date=selected){let slot=Number(key.split(':').at(-1));re
 function elapsed(w){return Math.floor((w.elapsed||0)+(w.startedAt?(Date.now()-w.startedAt)/1000:0))}
 function awardFor(x,w){if(w.taskId==='paper')return w.score>=95?x.rules[6]:w.score>=90?x.rules[7]:0;return x.rules[w.taskId]??x.templates.find(t=>t.id===w.taskId)?.points??0}
 function childDevice(){return familySession?.role==='child'}
-function go(t){if(t==='parent'&&childDevice())return toast('此设备用于孩子打卡');if(t==='parent'&&!parentUnlocked){unlock();return}closeModal();tab=t;render()}
+function go(t){if(t==='parent'&&childDevice())return toast('此设备用于孩子打卡');if(t==='parent'&&familySession)syncFamily();if(t==='parent'&&!parentUnlocked){unlock();return}closeModal();tab=t;render()}
 function render(){
   $('parentEntry').hidden=childDevice();
   $('storageNotice').hidden=Boolean(familySession)||mobileNoticeDismissed;
   if(childDevice()){
     if(parentUnlocked||tab==='parent'){closeModal();parentUnlocked=false;tab='home'}
   }
-  const navs=[['home','🏠','今日'],['pet','🐧','窝窝'],['shop','🎁','心愿'],['history','📊','档案'],['badges','🏅','勋章']];$('nav').innerHTML=navs.map(([id,icon,n])=>`<button class="${tab===id?'active':''}" onclick="go('${id}')"><span class="icon">${icon}</span>${n}</button>`).join('');$('app').innerHTML=({home:home,pet:petPage,shop:shop,history:history,badges:badges,parent:parent})[tab]();if(tab==='history')$('app').insertAdjacentHTML('beforeend',siblingHistory());if(currentWork)refreshOpenNoonChecklist();}
+  const navs=[['home','🏠','今日'],['pet','🐧','窝窝'],['shop','🎁','心愿'],['history','📊','档案'],['badges','🏅','勋章']];$('nav').innerHTML=navs.map(([id,icon,n])=>`<button class="${tab===id?'active':''}" onclick="go('${id}')"><span class="icon">${icon}</span>${n}</button>`).join('');$('app').innerHTML=({home:home,pet:petPage,shop:shop,history:historyPage,badges:badges,parent:parent})[tab]();if(tab==='history')$('app').insertAdjacentHTML('beforeend',siblingHistory());if(currentWork)refreshOpenNoonChecklist();}
 function petSVG(){let level=levelOf(),thresholds=[0,100,300,600,1000,2000];return level===1?'<svg viewBox="0 0 160 180"><ellipse cx="80" cy="95" rx="55" ry="70" fill="#fffaf0" stroke="#c9b7e3" stroke-width="3"/><circle cx="60" cy="110" r="5" fill="#dfd0f5"/><circle cx="100" cy="75" r="7" fill="#dfd0f5"/></svg>':`<svg viewBox="0 0 160 180"><ellipse cx="80" cy="165" rx="60" ry="9" fill="#b9c7df" opacity=".4"/><ellipse cx="48" cy="155" rx="22" ry="10" fill="#efb65f"/><ellipse cx="112" cy="155" rx="22" ry="10" fill="#efb65f"/><ellipse cx="80" cy="100" rx="58" ry="64" fill="#626b80"/><ellipse cx="80" cy="112" rx="43" ry="46" fill="#fff9f0"/><ellipse cx="80" cy="61" rx="49" ry="45" fill="#687187"/><ellipse cx="59" cy="66" rx="23" ry="26" fill="#fff9f0"/><ellipse cx="101" cy="66" rx="23" ry="26" fill="#fff9f0"/><circle cx="62" cy="65" r="5"/><circle cx="98" cy="65" r="5"/><path d="M69 79 Q80 72 91 79 L80 89Z" fill="#efb65f"/><ellipse cx="43" cy="80" rx="9" ry="5" fill="#f5b8bc"/><ellipse cx="117" cy="80" rx="9" ry="5" fill="#f5b8bc"/>${growthData().outfit==='粉色围巾'?'<path d="M36 101 Q80 116 124 101 L120 115 Q80 128 40 115Z" fill="#ef9bbf"/><path d="M100 116 L116 116 L112 145 L96 145Z" fill="#ef9bbf"/>':''}${level>=5?'<path d="M48 30 L42 8 L65 20 L80 2 L95 20 L118 8 L112 30Z" fill="#efc45c"/>':''}</svg>`;}
 const levelOf=()=>[0,100,300,600,1000,2000].filter(n=>points(growthData())+growthData().petExperience>=n).length;
 function hero(){if(familySession&&!sharedGrowth())return growthWaiting();const g=growthData();let level=levelOf(),stages=['神秘企鹅蛋','破壳小企鹅','企鹅宝宝','快乐小企鹅','企鹅小公主','企鹅探险家'],target=[100,300,600,1000,2000,2000][level-1],xp=points(g)+g.petExperience;return `<section class="card hero"><div class="pet" onclick="playPet()"><span class="bubble" id="petBubble">${esc(g.petMessage||'今天也想和你一起进步！')}</span>${petSVG()}</div><div><div class="eyebrow">YOUR LITTLE COMPANION</div><h2>窝窝 · ${stages[level-1]}</h2><div class="muted">第 ${level} 阶段 · 每一次努力，窝窝都看得见</div><div class="stats"><div><b>${points(g)}</b><span>成长积分</span></div><div><b>${coins(g)}</b><span>企鹅币</span></div><div><b>${g.fish}</b><span>小鱼干</span></div></div><progress max="${target}" value="${Math.min(xp,target)}"></progress><div class="muted">养成经验 ${xp} / ${target}${level===6?' · 已满级':''}</div><div class="buttons"><button class="gold" onclick="feed()">🐟 喂食</button><button onclick="playPet()">💕 玩耍</button><button onclick="go('pet')">🧣 换装</button></div></div></section>`}
@@ -206,7 +214,7 @@ if(!remote && !w && num>=t.limit && t.period==='weekly') {
 }
 if(remote)return siblingCard(t,remote);
 const items=String(t.id)==='4'?noonItemsFor(s,w||{taskId:4,date:selected,status:'draft'}):[];
-let done=recordCount(s,t.id,selected,t.period==='weekly'),limit=t.limit,disabled=(num>=limit&&!w)||t.period==='friday'&&dt(selected).getDay()!==5,status=w?.status||'draft';let todayWorks=Object.values(s.works).filter(z=>z.taskId===t.id&&z.date===selected);if(t.period==='weekly'&&!w&&num>=limit)w=todayWorks.at(-1);const labels={draft:childDevice()?'去打卡':'查看任务',pending:familySession?.role==='child'&&!familyKnows(w)?'已保存 · 待同步':w&&workMode(w)!=='photo'?'已记录 · 待审核':'等待家长审核',returned:'退回 · 重新提交',approved:'已完成'};return `<article class="task ${status==='approved'?'done':''}"><div class="check">${status==='approved'?'✓':status==='pending'?'◷':'○'}</div><div class="task-main"><button class="task-title" onclick="openTask('${esc(key)}','${esc(t.id)}')">${esc(t.name)}</button><span class="tag">${t.period==='weekly'?'每周':t.period==='friday'?'周五':'每日'}${limit>1?' '+done+'/'+limit:''}</span><span class="tag">${esc(t.category)}</span>${items.length?`<span class="tag">午间清单 ${items.filter(item=>item.done).length}/${items.length} 项</span>`:''}<span class="tag">${recordingModes[w?workMode(w):t.mode].label}</span><span class="tag orange">${t.id==='paper'?'最高 ':''}+${t.points}分</span><div class="muted">${w?.startedAt?'计时中':w?.elapsed?'用时 '+fmt(elapsed(w)):'约 '+(t.mins||15)+'分钟'}${status==='returned'?' · '+esc(w.reviewNote):''}</div></div><button class="${status==='pending'?'':'green'}" onclick="openTask('${esc(key)}','${esc(t.id)}')">${disabled&&!w?'查看':labels[status]}</button></article>`}
+let done=recordCount(s,t.id,selected,t.period==='weekly'),limit=t.limit,disabled=(num>=limit&&!w)||t.period==='friday'&&dt(selected).getDay()!==5,status=w?.status||'draft';let todayWorks=Object.values(s.works).filter(z=>z.taskId===t.id&&z.date===selected);if(t.period==='weekly'&&!w&&num>=limit)w=todayWorks.at(-1);const labels={draft:childDevice()?'去打卡':'查看任务',pending:pendingWorkLabel(w),returned:'退回 · 重新提交',approved:'已完成'};return `<article class="task ${status==='approved'?'done':''}"><div class="check">${status==='approved'?'✓':status==='pending'?'◷':'○'}</div><div class="task-main"><button class="task-title" onclick="openTask('${esc(key)}','${esc(t.id)}')">${esc(t.name)}</button><span class="tag">${t.period==='weekly'?'每周':t.period==='friday'?'周五':'每日'}${limit>1?' '+done+'/'+limit:''}</span><span class="tag">${esc(t.category)}</span>${items.length?`<span class="tag">午间清单 ${items.filter(item=>item.done).length}/${items.length} 项</span>`:''}<span class="tag">${recordingModes[w?workMode(w):t.mode].label}</span><span class="tag orange">${t.id==='paper'?'最高 ':''}+${t.points}分</span><div class="muted">${w?.startedAt?'计时中':w?.elapsed?'用时 '+fmt(elapsed(w)):'约 '+(t.mins||15)+'分钟'}${status==='returned'?' · '+esc(w.reviewNote):''}</div></div><button class="${status==='pending'?'':'green'}" onclick="openTask('${esc(key)}','${esc(t.id)}')">${disabled&&!w?'查看':labels[status]}</button></article>`}
 function home(){
   const child=childDevice();
   const approved=growthApproved(selected);
@@ -300,7 +308,7 @@ function drawWork() {
   const recording = recordingModes[mode];
   const peer=otherChildWork(work,latestFamilyWorks().get(work.key));
   const edit = editableWork(work) && !peer && familySession?.role!=='parent';
-  const status = peer?'本机留存 · 另一台设备已提交':{draft:'待完成',returned:'请修改后重新提交',pending:familySession?.role==='child'&&!familyKnows(work)?'已保存在平板 · 待同步':'已记录 · 待审核',approved:'审核通过 · 奖励已到账'}[work.status];
+  const status = peer?'本机留存 · 另一台设备已提交':{draft:'待完成',returned:'请修改后重新提交',pending:pendingWorkLabel(work),approved:'审核通过 · 奖励已到账'}[work.status];
   const priorPhotoInstruction = work.requirements===recordingModes.photo.instruction;
   const requirement = work.requirements && !priorPhotoInstruction ? work.requirements : recording.instruction;
   const time = elapsed(work);
@@ -329,6 +337,7 @@ function drawWork() {
     <span class="tag">${status}</span><span class="tag">${recording.label}</span><span class="tag orange">预计 +${awardFor(s,work)} 积分</span>
     <p class="muted">${work.date} · 截止：${esc(work.due)}</p><p>${esc(requirement)}</p>
     ${String(work.taskId)==='4'?'<div id="workNoonChecklist"></div>':''}
+    ${work.status==='pending'&&!familySession?'<p class="notice">记录保存在这个浏览器。请从首页连接孩子设备，已提交的待审记录会自动补传。</p>':''}
     ${work.reviewNote?`<p class="notice">家长评语：${esc(work.reviewNote)}</p>`:''}
     ${familySession?.role==='parent'&&editableWork(work)?'<p class="notice">请在孩子设备完成打卡，然后在家长中心审核。</p>':''}
     ${timer}${edit?`<label>完成说明（选填）<textarea id="workNote" onblur="saveDraftFields()" placeholder="今天完成了什么？">${esc(work.note)}</textarea></label>
@@ -419,8 +428,8 @@ async function submitWork() {
   });
   if (ok) {
     closeModal();
-    if(familySession?.role==='child'){toast('已保存在平板，正在同步给家长');syncFamily();return}
-    toast(mode==='photo'?'作业已提交，等待家长审核。':'已保存记录，等待家长审核。');
+    if(familySession?.role==='child'){toast('本机已保存，正在发送给家长');syncFamily();return}
+    toast('已保存在本机。连接孩子设备后，会自动发给家长审核。');
   }
 }
 async function versionPhotos(key,i){let v=s.works[key].versions[i];modal('<h2>第 '+(i+1)+' 次提交照片</h2><p>'+esc(v.note)+'</p><div id="versionPhotos" class="photos"></div>');currentWork=null;loadPhotos(v.photos,'versionPhotos')}
@@ -598,10 +607,10 @@ async function saveNoonPlan(clear){
   toast(familySession?.role==='parent'?'已保存，正在向孩子设备发布当天安排':'已保存当天安排');
 }
 
-function parent(){requireParent();let pending=Object.values(s.works).filter(w=>w.status==='pending');return `<section class="card"><div class="row between"><h2>👨‍👩‍👧 家长中心</h2><button onclick="parentUnlocked=false;go('home')">锁定并返回</button></div></section><section class="card" id="familyPanel">${familyPanel()}</section>${noonParentCard()}<section class="card"><h3>${familySession?"此设备的作业":"任务审核"} · ${pending.length} 项待审</h3>${pending.map(w=>`<div class="task"><div class="grow"><b>${esc(w.name)}</b><div class="muted">${w.date} · ${evidenceSummary(workMode(w),w.photos.length,w.elapsed)} · 提交时预计 ${w.quotedPoints} 分</div></div>${familySession?.role==='child'?(familyKnows(w)?'等待家长设备审核':'待同步到家庭'):`<button class="primary" onclick="reviewForm('${esc(w.key)}')">查看并审核</button>`}</div>`).join('')||'<div class="empty">暂时没有待审核的任务 🌷</div>'}</section><section class="card rules"><details id="templates"><summary>📋 布置任务与每日模板</summary><label>未单独布置日期的默认中午任务<select onchange="setting('noon',this.value)">${['课外班作业','数学计算题','语文阅读理解','自定义'].map(n=>`<option ${s.noon===n?'selected':''}>${n}</option>`).join('')}</select></label><label>自定义默认安排<input id="noonCustom" maxlength="1000" value="${esc(s.noon)}"><button onclick="setting('noon',document.getElementById('noonCustom').value.trim()||'课外班作业')">保存</button></label><p class="muted">中午设置应用于新建任务；已有草稿保留原安排。自定义名称为“语文阅读理解”时按叠加规则处理。</p><button onclick="templateForm()">＋ 添加模板</button>${s.templates.filter(t=>!t.deleted).map((t,i)=>`<div class="task"><div class="grow">${esc(t.name)} ${planLabel(t.id)?`<span class="tag">${planLabel(t.id)}</span>`: ''}<div class="muted">${t.period==='weekly'?'每周 '+t.limit+' 次':'每日'} · ${t.points} 分 · ${recordingModes[taskDetails(t,s).mode].label}</div></div><button onclick="templateForm('${t.id}')">编辑</button><button onclick="moveTemplate('${t.id}',-1)">上移</button><button class="danger" onclick="deleteTemplate('${t.id}')">删除</button></div>`).join('')}</details></section><section class="card rules"><details id="taskModesSettings"><summary>📋 默认任务的记录方式</summary><p class="muted">选择每项任务要拍照、记录完成，或记录实际用时。已提交的记录继续按当时的方式审核。</p>${builtInTasks.map(task=>{const t=taskDetails(task,s);return `<label>${esc(t.name)}<select aria-label="${esc(t.name)}记录方式" onchange="setTaskMode('${esc(t.id)}',this.value)">${recordingOptions(t.mode)}</select></label>`}).join('')}</details></section><section class="card rules"><details><summary>🪙 成长积分规则</summary><p class="muted">规则调整仅影响后续提交；待审核作业沿用提交时的分值。试卷两档共用每周 3 套额度。</p>${names.map((n,i)=>`<label>${n}<input aria-label="${n}积分" type="number" min="0" max="10000" value="${s.rules[i]}" onchange="setRule(${i},this.value)"></label>`).join('')}</details></section><section class="card"><details><summary>🎁 心愿奖励管理</summary>${growthData().rewards.map(([n,p],i)=>`<div class="task"><div class="grow">🎁 ${esc(n)}<div class="muted">${p} 企鹅币</div></div><button onclick="rewardForm(${i})">编辑</button><button class="danger" onclick="deleteReward(${i})">删除</button></div>`).join('')}<button onclick="rewardForm()">＋ 添加心愿</button></details></section><section class="card"><h3>安全与数据</h3><div class="buttons"><button onclick="pinForm()">${s.pinHash?'修改':'设置'}家长口令</button><button onclick="exportData()">导出完整备份（含照片）</button><button onclick="document.getElementById('importFile').click()">导入备份</button>${familySession?'':'<button onclick="undo()">撤销最近奖励</button>'}</div><input type="file" accept="application/json,.json" id="importFile" class="hidden" onchange="importData(this.files[0]);this.value='' "><p class="muted">支持原版 JSON 数据导入。完整备份含原始照片，文件可能较大。请定期备份，清理浏览器数据会删除本地档案。</p></section>`}
+function parent(){requireParent();let pending=Object.values(s.works).filter(w=>w.status==='pending');return `<section class="card"><div class="row between"><h2>👨‍👩‍👧 家长中心</h2><button onclick="parentUnlocked=false;go('home')">锁定并返回</button></div></section><section class="card" id="familyPanel">${familyPanel()}</section>${noonParentCard()}<section class="card" ${familySession&&!pending.length?'hidden':''}><h3>${familySession?"仅此设备的旧作业":"任务审核"} · ${pending.length} 项待审</h3>${pending.map(w=>`<div class="task"><div class="grow"><b>${esc(w.name)}</b><div class="muted">${w.date} · ${evidenceSummary(workMode(w),w.photos.length,w.elapsed)} · 提交时预计 ${w.quotedPoints} 分</div></div>${familySession?.role==='child'?(familyKnows(w)?'等待家长设备审核':'待同步到家庭'):`<button class="primary" onclick="reviewForm('${esc(w.key)}')">查看并审核</button>`}</div>`).join('')||'<div class="empty">暂时没有待审核的任务 🌷</div>'}</section><section class="card rules"><details id="templates"><summary>📋 布置任务与每日模板</summary><label>未单独布置日期的默认中午任务<select onchange="setting('noon',this.value)">${['课外班作业','数学计算题','语文阅读理解','自定义'].map(n=>`<option ${s.noon===n?'selected':''}>${n}</option>`).join('')}</select></label><label>自定义默认安排<input id="noonCustom" maxlength="1000" value="${esc(s.noon)}"><button onclick="setting('noon',document.getElementById('noonCustom').value.trim()||'课外班作业')">保存</button></label><p class="muted">中午设置应用于新建任务；已有草稿保留原安排。自定义名称为“语文阅读理解”时按叠加规则处理。</p><button onclick="templateForm()">＋ 添加模板</button>${s.templates.filter(t=>!t.deleted).map((t,i)=>`<div class="task"><div class="grow">${esc(t.name)} ${planLabel(t.id)?`<span class="tag">${planLabel(t.id)}</span>`: ''}<div class="muted">${t.period==='weekly'?'每周 '+t.limit+' 次':'每日'} · ${t.points} 分 · ${recordingModes[taskDetails(t,s).mode].label}</div></div><button onclick="templateForm('${t.id}')">编辑</button><button onclick="moveTemplate('${t.id}',-1)">上移</button><button class="danger" onclick="deleteTemplate('${t.id}')">删除</button></div>`).join('')}</details></section><section class="card rules"><details id="taskModesSettings"><summary>📋 默认任务的记录方式</summary><p class="muted">选择每项任务要拍照、记录完成，或记录实际用时。已提交的记录继续按当时的方式审核。</p>${builtInTasks.map(task=>{const t=taskDetails(task,s);return `<label>${esc(t.name)}<select aria-label="${esc(t.name)}记录方式" onchange="setTaskMode('${esc(t.id)}',this.value)">${recordingOptions(t.mode)}</select></label>`}).join('')}</details></section><section class="card rules"><details><summary>🪙 成长积分规则</summary><p class="muted">规则调整仅影响后续提交；待审核作业沿用提交时的分值。试卷两档共用每周 3 套额度。</p>${names.map((n,i)=>`<label>${n}<input aria-label="${n}积分" type="number" min="0" max="10000" value="${s.rules[i]}" onchange="setRule(${i},this.value)"></label>`).join('')}</details></section><section class="card"><details><summary>🎁 心愿奖励管理</summary>${growthData().rewards.map(([n,p],i)=>`<div class="task"><div class="grow">🎁 ${esc(n)}<div class="muted">${p} 企鹅币</div></div><button onclick="rewardForm(${i})">编辑</button><button class="danger" onclick="deleteReward(${i})">删除</button></div>`).join('')}<button onclick="rewardForm()">＋ 添加心愿</button></details></section><section class="card"><h3>安全与数据</h3><div class="buttons"><button onclick="pinForm()">${s.pinHash?'修改':'设置'}家长口令</button><button onclick="exportData()">导出完整备份（含照片）</button><button onclick="document.getElementById('importFile').click()">导入备份</button>${familySession?'':'<button onclick="undo()">撤销最近奖励</button>'}</div><input type="file" accept="application/json,.json" id="importFile" class="hidden" onchange="importData(this.files[0]);this.value='' "><p class="muted">支持原版 JSON 数据导入。完整备份含原始照片，文件可能较大。请定期备份，清理浏览器数据会删除本地档案。</p></section>`}
 async function hash(v){if(!crypto.subtle)throw Error('当前浏览器不支持口令加密，请使用最新版浏览器');let b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('matang-parent:'+v));return Array.from(new Uint8Array(b)).map(x=>x.toString(16).padStart(2,'0')).join('')}
 function unlock(section){if(childDevice())return toast('此设备用于孩子打卡');if(parentUnlocked){tab='parent';render();if(section)$('templates').open=true;return}modal(`<h2>👨‍👩‍👧 家长入口</h2><p>${s.pinHash?'请输入家长口令':'首次使用尚未设置口令，进入后可设置。'}</p>${s.pinHash?'<input id="parentPin" type="password" inputmode="numeric" autocomplete="off" placeholder="家长口令">':''}<button class="primary wide" onclick="verifyPin('${section||''}')">进入家长中心</button>`)}
-async function verifyPin(section){try{const saved=await req(db.transaction('state').objectStore('state').get('family-session'));if(saved?.role==='child')return toast('此设备用于孩子打卡');if(s.pinHash&&(await hash($('parentPin').value))!==s.pinHash)return toast('口令不正确');if(childDevice())return toast('此设备用于孩子打卡');parentUnlocked=true;closeModal();tab='parent';render();if(section)$('templates').open=true}catch(e){toast(e.message)}}
+async function verifyPin(section){try{const saved=await req(db.transaction('state').objectStore('state').get('family-session'));if(saved?.role==='child')return toast('此设备用于孩子打卡');if(s.pinHash&&(await hash($('parentPin').value))!==s.pinHash)return toast('口令不正确');if(childDevice())return toast('此设备用于孩子打卡');parentUnlocked=true;closeModal();tab='parent';render();if(familySession)syncFamily();if(section)$('templates').open=true}catch(e){toast(e.message)}}
 function requireParent(){if(childDevice())throw Error('请在家长设备上操作');if(!parentUnlocked)throw Error('请先进入家长中心')}
 function pinForm(){requireParent();modal('<h2>设置家长口令</h2><p>请输入 4—20 位新口令。请妥善记住，备份也会保存此口令。</p><input id="newPin" type="password" autocomplete="new-password"><button class="primary wide" onclick="savePin()">保存口令</button>')}
 async function savePin(){try{requireParent();let v=$('newPin').value;if(v.length<4||v.length>20)return toast('请输入 4—20 位口令');let h=await hash(v);await action(x=>{requireParent();x.pinHash=h});closeModal();toast('家长口令已设置')}catch(e){toast(e.message)}}
@@ -848,6 +857,52 @@ function planLabel(taskId) {
   if(queued)return '待发布';
   return meta.sharedIds.includes(taskId)?'家庭已发布':(familySession.role==='parent'?'待发布':'');
 }
+let taskSyncFlight=null,taskSyncSession='',taskSyncAgain=false,taskSyncAt='',taskSyncError='';
+function taskSyncText(){
+  const meta=s.taskPlanSync;
+  const revision=meta?.family===familySession?.base+'|'+familySession?.familyId?meta.revision:-1;
+  const ver=revision>=0?' · 清单版本 '+revision:'';
+  if(taskSyncError)return '任务清单同步失败 · '+taskSyncError+ver;
+  if(taskSyncFlight)return '正在同步任务清单'+ver;
+  return (taskSyncAt?'任务清单已同步 · '+taskSyncAt:'等候任务清单同步')+ver;
+}
+function showTaskSyncStatus(){
+  document.querySelectorAll('#taskSyncStatus,[data-task-sync-status]').forEach(el=>{el.textContent=taskSyncText()});
+}
+function syncTaskPlanNow(){
+  const session=familySession;
+  if(!session||!db)return Promise.resolve(false);
+  if(taskSyncFlight){
+    taskSyncAgain=true;
+    return taskSyncSession===session.token?taskSyncFlight:taskSyncFlight.then(syncTaskPlanNow);
+  }
+  if(taskSyncSession!==session.token){taskSyncAt='';taskSyncError=''}
+  taskSyncSession=session.token;
+  taskSyncFlight=(async()=>{
+    let ok=false;
+    do{
+      taskSyncAgain=false;
+      try{
+        const changed=await syncTaskPlan(session);
+        if(familySession?.token!==session.token)return false;
+        taskSyncError='';taskSyncAt=new Date().toLocaleTimeString('zh-CN');
+        if(changed){
+          if(currentWork)refreshOpenNoonChecklist();
+          refreshGrowthViews();
+        }
+        ok=true;
+      }catch(error){
+        if(familySession?.token!==session.token)return false;
+        taskSyncError=error.message;
+        if(error.status===401)familyReauth=true;
+        ok=false;
+      }
+    }while(taskSyncAgain&&familySession?.token===session.token);
+    return ok;
+  })().finally(()=>{taskSyncFlight=null;showTaskSyncStatus()});
+  showTaskSyncStatus();
+  return taskSyncFlight;
+}
 function refreshTaskViews() {
   const opened=[...document.querySelectorAll('#app details')].map(d=>d.open);
   render();
@@ -913,7 +968,7 @@ function interact(text='窝窝摇摇翅膀：麻糖，你今天也很棒！'){do
 async function chest(){let ok=familySession?await sharedGrowthAction('chest',{date:selected}):await action(x=>{if(x.chests.includes(selected))throw Error('今天的宝箱已经领取过啦');if(Object.values(x.works).filter(w=>w.date===selected&&w.status==='approved').length<3)throw Error('审核通过 3 项任务即可开启');x.chests.push(selected);x.fish+=2;log(x,'chest',selected+' 打开宝箱，获得 2 条小鱼干')});if(ok)modal('<button class="treasure" onclick="closeModal()">🎁</button><h2 style="text-align:center">努力被看见啦！</h2><p style="text-align:center">获得 2 条小鱼干 🐟🐟</p><button class="gold wide" onclick="closeModal()">收下奖励</button>')}
 async function toggleHoliday(){if(!parentUnlocked)return unlock();await editTaskPlan(x=>({holiday:!x.holiday}))}
 function badges(){if(familySession&&!sharedGrowth())return growthWaiting();const g=growthData();let count=g.records.filter(r=>!r.rid.endsWith(':reading')).length;return `<section class="card"><h2>🏅 我的成长勋章</h2><p class="muted">每一枚勋章，都是努力留下的印记</p>${[['🌱','第一步',count>=1,'完成第 1 项任务'],['⭐','小小坚持家',count>=10,'完成 10 项任务'],['📚','阅读之星',g.records.filter(r=>['5','3'].includes(String(r.id))).length>=3,'完成 3 次阅读'],['🎵','古筝小能手',g.records.filter(r=>String(r.id)==='2').length>=4,'完成 4 次古筝练习'],['🐧','成长伙伴',levelOf()>=3,'窝窝成长到第 3 阶段'],['🎁','心愿实现',g.items.length>0,'兑换一份心愿']].map(([e,n,on,d])=>`<div class="task"><span style="font-size:36px;filter:${on?'none':'grayscale(1)'}">${e}</span><div class="grow"><b>${n}</b><div class="muted">${d}</div></div><span class="tag">${on?'已点亮':'待解锁'}</span></div>`).join('')}</section>`}
-function history(){let works=Object.values(s.works).filter(w=>w.date===selected).sort((a,b)=>b.submittedAt?.localeCompare(a.submittedAt||'')||0),week=growthData().records.filter(r=>inWeek(r.date,selected)),month=growthData().records.filter(r=>r.date.slice(0,7)===selected.slice(0,7));return `<section class="card"><div class="row between"><h2>📊 麻糖的成长档案</h2><input type="date" aria-label="档案日期" value="${selected}" max="${day()}" onchange="selected=this.value||day();render()"></div><div class="row"><div class="kpi"><b>${week.reduce((a,r)=>a+r.points,0)}</b>本周积分</div><div class="kpi"><b>${month.reduce((a,r)=>a+r.points,0)}</b>本月积分</div><div class="kpi"><b>${fmt(familyWeekTime())}</b>本周用时</div></div><div class="weekbars">${Array.from({length:7},(_,i)=>{let d=dt(weekStart(selected));d.setDate(d.getDate()+i);let p=week.filter(r=>r.date===day(d)).reduce((a,r)=>a+r.points,0);return `<div class="barcol">${p}<div class="bar" style="height:${Math.min(p,100)+4}px"></div>${['一','二','三','四','五','六','日'][i]}</div>`}).join('')}</div><button onclick="showMistakes()">📖 打开错题本</button><h3 style="margin-top:20px">${selected} 任务档案</h3>${works.map(w=>`<div class="task"><div class="grow"><b>${esc(w.name)}</b><div class="muted">${({draft:'草稿',pending:'待审核',returned:'退回',approved:'已通过'})[w.status]} · ${evidenceSummary(workMode(w),w.photos.length,elapsed(w))}</div></div><button onclick="openExisting('${esc(w.key)}')">查看详情</button></div>`).join('')||'<div class="empty">这一天还没有任务记录</div>'}</section><section class="card"><h3>积分流水 · ${selected}</h3>${growthData().records.filter(r=>r.date===selected).map(r=>`<div class="list-item row between"><span>${esc(r.name)} ${!r.workId?'<span class="muted">（原版记录）</span>':''}</span><b>+${r.points}</b></div>`).join('')||'<p class="muted">暂无积分记录</p>'}<h3 style="margin-top:20px">本机最近操作</h3>${s.events.slice(-30).reverse().map(e=>`<div class="list-item"><span>${esc(e.text)}</span><div class="muted">${new Date(e.time).toLocaleString('zh-CN')}</div></div>`).join('')||'<p class="muted">暂无操作记录</p>'}</section>`}
+function historyPage(){let works=Object.values(s.works).filter(w=>w.date===selected).sort((a,b)=>b.submittedAt?.localeCompare(a.submittedAt||'')||0),week=growthData().records.filter(r=>inWeek(r.date,selected)),month=growthData().records.filter(r=>r.date.slice(0,7)===selected.slice(0,7));return `<section class="card"><div class="row between"><h2>📊 麻糖的成长档案</h2><input type="date" aria-label="档案日期" value="${selected}" max="${day()}" onchange="selected=this.value||day();render()"></div><div class="row"><div class="kpi"><b>${week.reduce((a,r)=>a+r.points,0)}</b>本周积分</div><div class="kpi"><b>${month.reduce((a,r)=>a+r.points,0)}</b>本月积分</div><div class="kpi"><b>${fmt(familyWeekTime())}</b>本周用时</div></div><div class="weekbars">${Array.from({length:7},(_,i)=>{let d=dt(weekStart(selected));d.setDate(d.getDate()+i);let p=week.filter(r=>r.date===day(d)).reduce((a,r)=>a+r.points,0);return `<div class="barcol">${p}<div class="bar" style="height:${Math.min(p,100)+4}px"></div>${['一','二','三','四','五','六','日'][i]}</div>`}).join('')}</div><button onclick="showMistakes()">📖 打开错题本</button><h3 style="margin-top:20px">${selected} 任务档案</h3>${works.map(w=>`<div class="task"><div class="grow"><b>${esc(w.name)}</b><div class="muted">${({draft:'草稿',pending:'待审核',returned:'退回',approved:'已通过'})[w.status]} · ${evidenceSummary(workMode(w),w.photos.length,elapsed(w))}</div></div><button onclick="openExisting('${esc(w.key)}')">查看详情</button></div>`).join('')||'<div class="empty">这一天还没有任务记录</div>'}</section><section class="card"><h3>积分流水 · ${selected}</h3>${growthData().records.filter(r=>r.date===selected).map(r=>`<div class="list-item row between"><span>${esc(r.name)} ${!r.workId?'<span class="muted">（原版记录）</span>':''}</span><b>+${r.points}</b></div>`).join('')||'<p class="muted">暂无积分记录</p>'}<h3 style="margin-top:20px">本机最近操作</h3>${s.events.slice(-30).reverse().map(e=>`<div class="list-item"><span>${esc(e.text)}</span><div class="muted">${new Date(e.time).toLocaleString('zh-CN')}</div></div>`).join('')||'<p class="muted">暂无操作记录</p>'}</section>`}
 function openExisting(key){currentWork=key;drawWork()}
 async function markMistake(key){let ok=await action(x=>{if(x.mistakes.includes(key))throw Error('已在错题本中');x.mistakes.push(key)});if(ok)toast('已收入错题本')}
 function showMistakes(){modal('<h2>📖 错题本</h2>'+s.mistakes.map(key=>{let w=s.works[key];return w?`<div class="task"><div class="grow">${esc(w.name)}<div class="muted">${w.date} · ${w.photos.length} 张</div></div><button onclick="openExisting('${esc(key)}')">查看</button></div>`:''}).join('')+(s.mistakes.length?'':'<p class="muted">在已通过的作业详情中点击“收入错题本”。</p>'))}
@@ -1052,6 +1107,10 @@ function familyKey(item) {
 function familyKnows(work) {
   return Boolean(work && familyEntries.some(entry=>familyKey(entry)===familyKey(work)));
 }
+function pendingWorkLabel(work) {
+  if(!familySession||familySession.role==='parent')return '本机待审核';
+  return familyKnows(work)?'已送达家庭 · 待家长审核':'本机已保存 · 待发送';
+}
 function familyBase(value) {
   const url=new URL(value.trim());
   const local=['localhost','127.0.0.1','[::1]'].includes(url.hostname);
@@ -1059,6 +1118,18 @@ function familyBase(value) {
   return url.href.replace(/\/+$/,'');
 }
 async function familyRequest(path,options={},session=familySession) {
+  const start=Date.now();
+  try{return await familyRequestOnce(path,options,session)}
+  catch(error){
+    const transient=error.networkFailure||[408,502,503,504].includes(error.status);
+    if((options.method||'GET')!=='GET'||!transient||navigator.onLine===false||
+       Date.now()-start>8000||session.token!==familySession?.token)throw error;
+    await new Promise(resolve=>setTimeout(resolve,500+Math.random()*600));
+    if(session.token!==familySession?.token)throw error;
+    return familyRequestOnce(path,options,session);
+  }
+}
+async function familyRequestOnce(path,options,session) {
   const controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),options.body instanceof Blob?120000:FAMILY_TIMEOUT);
   const headers=new Headers(options.headers||{});
@@ -1076,7 +1147,10 @@ async function familyRequest(path,options={},session=familySession) {
     if (path.startsWith('/api/photos/')) return await response.blob();
     return await response.json();
   } catch (error) {
-    if (error.name==='TypeError'||error.name==='AbortError') throw Error('无法连接家庭服务，请检查网络后重试');
+    if (error.name==='TypeError'||error.name==='AbortError') {
+      const offline=Error('无法连接家庭服务，请检查网络后重试');
+      offline.networkFailure=true;throw offline;
+    }
     throw error;
   } finally { clearTimeout(timeout); }
 }
@@ -1092,15 +1166,16 @@ async function familyParentPost(path,data) {
 function familyHome() {
   const parent=familySession.role==='parent';
   if(!parent&&familyReauth)return `<div class="row between"><div><b>麻糖的打卡本</b><div class="muted">本机授权已失效。请家长生成新的孩子配对码。</div></div><button onclick="familyPairForm(true)">重新连接孩子设备</button></div>`;
-  return `<div class="row between"><div><b>${parent?'家长设备':'麻糖的打卡本'}</b><div class="muted" aria-live="polite">${esc(familyStatus)}</div></div><button onclick="${parent?"go('parent')":"syncFamily()"}">${parent?'查看家庭作业':'立即同步'}</button></div>`;
+  return `<div class="row between"><div><b>${parent?'家长设备':'麻糖的打卡本'}</b><div class="muted" aria-live="polite">${esc(familyStatus)}</div>${!parent&&childDeliveryText()?'<div class="notice">'+esc(childDeliveryText())+'</div>':''}</div><button onclick="${parent?"go('parent')":"syncFamily()"}">${parent?'查看家庭作业':'立即同步'}</button></div>`;
 }
 function familyPanel() {
   if (location.protocol==='file:') return '<h2>家庭同步</h2><p>你打开的是电脑上的离线文件。要查看平板提交的作业，请打开在线版，在同一浏览器完成一次家庭配对。</p><a href="https://lilytang-crypto.github.io/lily/penguin/" target="_blank" rel="noopener noreferrer">打开在线版进行家庭审核</a>';
   if (!familySession) return `<h2>家庭同步</h2><p>这台设备尚未连接家庭。首次连接家长手机，需要私有家庭服务地址和一次性家长配对码。连接后，你可以查看平板提交的照片、用时和完成说明。</p><button class="primary" onclick="familyPairForm()">连接家庭</button>`;
   const parent=familySession.role==='parent';
   const pending=familyEntries.filter(entry=>entry.status==='pending').length;
+  const reconnect=parent&&familyReauth?'<p class="notice">这台家长设备需要重新验证。请用另一台已连接的家长设备生成家长配对码。</p><button onclick="familyPairForm()">重新连接家长设备</button>':'';
   return `<div class="row between"><h2>家庭同步 · ${parent?'家长设备':'孩子设备'}</h2><button onclick="syncFamily()">立即同步</button></div>
-    <p class="muted" aria-live="polite">${esc(familyStatus)}</p>
+    <p class="muted" aria-live="polite">${esc(familyStatus)}</p>${reconnect}
     ${parent?`<div class="buttons"><button onclick="familyInvite('child')">添加孩子设备</button><button onclick="familyInvite('parent')">添加家长设备</button></div>
     <h3 style="margin-top:20px">家庭作业审核${familyHasFetched?' · '+pending+' 项待审':''}</h3>
     ${familyHasFetched?(familyEntries.length?familyEntries.map((entry,index)=>`<div class="task"><div class="grow"><b>${esc(entry.name)}</b><div class="muted">${esc(entry.date)} · ${esc(evidenceSummary(validRecordingMode(entry.mode)?entry.mode:'photo',entry.photos.length,entry.elapsed))} · ${esc(({pending:'待审核',returned:'已退回',approved:'已通过'})[entry.status])}</div></div><button class="${entry.status==='pending'?'primary':''}" onclick="familyDetails(${index})">${entry.status==='pending'?'查看并审核':'审核详情'}</button></div>`).join(''):'<p class="muted">还没有收到家庭作业。请在有作业记录的平板浏览器中连接家庭。</p>'):'<p class="muted">正在等候家庭作业列表，联网后可查看。</p>'}`:'<p>平板会自动补传原有待审作业。家长的评语和积分会在平板下次联网打开时更新。</p>'}
@@ -1196,90 +1271,149 @@ function familyPayload(work) {
   const mode=validRecordingMode(work.submissionMode)?work.submissionMode:'photo';
   return {key:work.key,submittedAt:work.submittedAt,taskId:work.taskId,date:work.date,name:work.name,note:work.note||'',score:work.score??'',elapsed:work.elapsed||0,mode,photos:[...work.photos],quotedPoints:work.quotedPoints,noonPoints:work.noonPoints??0,noon:work.noonItems?.length?'午间练习清单':work.noon||'',...(work.noonItems?.length?{noonItems:clone(work.noonItems)}:{})};
 }
-async function uploadFamilyWork(work) {
-  for (const id of work.photos) {
+// Keep each task's versions in order. A photo transfer must not hold up other check-ins.
+const familyUploads=new Map(), deliveryProblems=new Map();
+let photoTurn=Promise.resolve(),growthFlight=null,growthFlightToken='';
+async function uploadFamilyWork(work,session) {
+  for(const id of work.photos){
+    if(familySession?.token!==session.token)return;
     const photo=await req(db.transaction('photos').objectStore('photos').get(id));
+    if(!photo)throw Error('本机缺少一张作业照片，请查看原提交设备');
     const blob=photoBlob(photo);
-    await familyRequest('/api/photos/'+encodeURIComponent(id),{method:'PUT',headers:{'Content-Type':blob.type},body:blob});
+    await familyRequest('/api/photos/'+encodeURIComponent(id),{method:'PUT',headers:{'Content-Type':blob.type},body:blob},session);
   }
-  await familyPost('/api/submissions',familyPayload(work));
+  if(familySession?.token!==session.token)return;
+  const receipt=await familyPost('/api/submissions',familyPayload(work),session);
+  if(!receipt.submission||familyKey(receipt.submission)!==familyKey(work))throw Error('家庭服务尚未确认收件，请重试');
 }
-async function readFamily() {
-  const response=await familyRequest('/api/submissions');
+async function readFamily(session) {
+  const response=await familyRequest('/api/submissions',{},session);
   if (!Array.isArray(response.submissions)) throw Error('未能读取完整的家庭作业列表');
   return response.submissions.sort((a,b)=>(a.status==='pending'?0:1)-(b.status==='pending'?0:1) || b.submittedAt.localeCompare(a.submittedAt));
 }
-async function syncFamily() {
-  if (!familySession||!db) return;
-  if (familyFlight) {familyAgain=true;return familyFlight}
-  familyFlight=runFamilySync().finally(()=>{
-    familyFlight=null;
-    if(familyAgain){familyAgain=false;setTimeout(syncFamily,0)}
-  });
+function syncGrowthNow(session) {
+  if(growthFlight)return growthFlightToken===session.token?growthFlight:growthFlight.then(()=>familySession?.token===session.token&&syncGrowthNow(session));
+  growthFlightToken=session.token;
+  const before=sharedGrowth();
+  growthFlight=readSharedGrowth(session).then(()=>{
+    if(familySession?.token!==session.token)return;
+    const after=sharedGrowth();
+    if(before?.epoch!==after?.epoch||before?.revision!==after?.revision)refreshGrowthViews();
+  }).catch(error=>{
+    if(familySession?.token===session.token&&error.status===401){familyReauth=true;updateFamilyPanels()}
+  }).finally(()=>{growthFlight=null});
+  return growthFlight;
+}
+function pendingHere() {
+  return Object.values(s.works).filter(w=>w.status==='pending'&&!familyKnows(w));
+}
+function childDeliveryText(){
+  if(!childDevice())return '';
+  const pending=pendingHere();
+  if(!pending.length)return '';
+  const problem=pending.find(w=>deliveryProblems.has(familySession.token+'|'+familyKey(w)));
+  return '本机 '+pending.length+' 项待发送给家长'+(problem?' · '+problem.name+'：'+deliveryProblems.get(familySession.token+'|'+familyKey(problem)):' · 联网后自动补传');
+}
+function startWorkUploads(session,groups) {
+  for(const [taskId,works] of groups){
+    const groupKey=session.token+'|'+taskId;
+    if(familyUploads.has(groupKey))continue;
+    const sendGroup=async()=>{
+      for(const work of works){
+        if(session.token!==familySession?.token)return;
+        const errorKey=session.token+'|'+familyKey(work);
+        try{
+          const send=async()=>{
+            if(session.token!==familySession?.token)return;
+            const state=await req(db.transaction('state').objectStore('state').get('main'));
+            const fresh=state.works[work.key];
+            if(fresh?.status!=='pending'||fresh.submittedAt!==work.submittedAt||familyKnows(fresh))return;
+            const task=fresh.taskAtSubmit||desc(fresh.taskId,state);
+            if(task)childSubmissionCheck(state,task,fresh,true);
+            await uploadFamilyWork(fresh,session);
+          };
+          if(work.photos.length){
+            const transfer=photoTurn.then(send);
+            photoTurn=transfer.catch(()=>{});
+            await transfer;
+          }else await send();
+          deliveryProblems.delete(errorKey);
+          if(session.token===familySession?.token)await syncReviewList();
+        }catch(error){
+          deliveryProblems.set(errorKey,error.message);
+          if(error.status===401&&familySession?.token===session.token)familyReauth=true;
+        }
+      }
+    };
+    familyUploads.set(groupKey,sendGroup().finally(()=>{familyUploads.delete(groupKey);updateFamilyPanels()}));
+  }
+}
+function syncReviewList(){
+  if(!familySession||!db)return Promise.resolve();
+  if(familyFlight){familyAgain=true;return familyFlight}
+  familyFlight=(async()=>{
+    do{
+      familyAgain=false;
+      await runFamilySync();
+    }while(familyAgain&&familySession);
+  })().finally(()=>{familyFlight=null});
   return familyFlight;
 }
+async function syncFamily() {
+  const session=familySession;
+  if(!session||!db)return;
+  const records=syncReviewList().then(()=>Promise.all([...familyUploads.values()]));
+  await Promise.all([records,syncTaskPlanNow(),syncGrowthNow(session)]);
+}
 async function runFamilySync() {
-  let modified=false;
-  const previousState=familyEntries.map(e=>familyKey(e)+e.status).join('|');
-  const shownPending=currentWork && s.works[currentWork]?.status==='pending'?currentWork:null;
+  const session=familySession;
+  const previous=familyEntries.map(e=>familyKey(e)+e.status).join('|');
   try {
-    const session=familySession;
-    const before=sharedGrowth();
-    const [familyRead,growthRead]=await Promise.allSettled([readFamily(),readSharedGrowth(session)]);
-    const after=sharedGrowth();
-    const growthChanged=before?.epoch!==after?.epoch||before?.revision!==after?.revision;
-    if(session.token!==familySession?.token)return;
-    if(growthChanged)refreshGrowthViews();
-    if(familyRead.status==='rejected')throw familyRead.reason;
-    const list=familyRead.value;
+    const list=await readFamily(session);
     if(session.token!==familySession?.token)return;
     familyEntries=list;familyHasFetched=true;familyReauth=false;
-    const errors=[];
-    if(growthRead.status==='rejected')errors.push('家庭成长档案：'+growthRead.reason.message);
-    let planChanged=false;
-    try {planChanged=await syncTaskPlan(session)}
-    catch(error){errors.push('任务清单：'+error.message)}
-    if(session.token!==familySession?.token)return;
-    if (familySession.role==='child') {
-      const byVersion=new Map(list.map(entry=>[familyKey(entry),entry]));
-      const latest=latestFamilyWorks();
-      const local=await req(db.transaction('state').objectStore('state').get('main'));
-      const waiting=Object.values(local.works).filter(work=>work.status==='pending').sort((a,b)=>a.submittedAt.localeCompare(b.submittedAt));
-      let uploaded=false;
-      for (const work of waiting) {
-        try {
-          const remote=byVersion.get(familyKey(work));
-          if (session.token!==familySession?.token)return;
-          if(otherChildWork(work,latest.get(work.key)) && (!remote || !matchesFamilyVersion(work,remote))) {
-            errors.push(work.name+'：另一台设备已提交，本机内容已保留，无需再上传');continue;
-          }
-          if (!remote) {
-            const task=work.taskAtSubmit||desc(work.taskId,local);
-            if(task)childSubmissionCheck(local,task,work,true);
-            await uploadFamilyWork(work);uploaded=true;continue;
-          }
-          if (remote.status==='pending') continue;
-          if (!['approved','returned'].includes(remote.status)) throw Error('家庭审核状态待确认');
-          await change(state=>{
-            const fresh=state.works[work.key];
-            if (fresh?.status!=='pending'||fresh.submittedAt!==remote.submittedAt) return;
-            applyReview(state,fresh,remote.status==='approved',remote.reviewNote||'',remote.reviewedAt,true);
-            modified=true;
-          });
-        } catch(error){errors.push(work.name+'：'+error.message)}
+    familyStatus='上次收到家庭作业列表 '+new Date().toLocaleTimeString('zh-CN')+' · '+list.filter(e=>e.status==='pending').length+' 项待审核';
+    updateFamilyPanels();
+    if(session.role!=='child')return;
+    const changed=previous!==list.map(e=>familyKey(e)+e.status).join('|');
+    const byVersion=new Map(list.map(entry=>[familyKey(entry),entry]));
+    const latest=latestFamilyWorks(), groups=new Map();
+    const local=await req(db.transaction('state').objectStore('state').get('main'));
+    const waiting=Object.values(local.works).filter(w=>w.status==='pending').sort((a,b)=>a.submittedAt.localeCompare(b.submittedAt));
+    let modified=false;
+    for(const work of waiting){
+      if(session.token!==familySession?.token)return;
+      const remote=byVersion.get(familyKey(work));
+      const errorKey=session.token+'|'+familyKey(work);
+      if(otherChildWork(work,latest.get(work.key))&&(!remote||!matchesFamilyVersion(work,remote))){
+        deliveryProblems.set(errorKey,'另一台设备已提交，本机记录已保留');continue;
       }
-      if (uploaded) familyEntries=await readFamily();
+      if(!remote){
+        const task=String(work.taskId);
+        if(!groups.has(task))groups.set(task,[]);
+        groups.get(task).push(work);continue;
+      }
+      deliveryProblems.delete(errorKey);
+      if(!['returned','approved'].includes(remote.status))continue;
+      await change(state=>{
+        const fresh=state.works[work.key];
+        if(familySession?.token!==session.token||fresh?.status!=='pending'||fresh.submittedAt!==remote.submittedAt)return;
+        applyReview(state,fresh,remote.status==='approved',remote.reviewNote||'',remote.reviewedAt,true);
+        modified=true;
+      });
     }
-    familyStatus=errors.length?'部分内容待同步 · '+errors[0]:'上次同步 '+new Date().toLocaleTimeString('zh-CN')+' · '+familyEntries.filter(entry=>entry.status==='pending').length+' 项待审核';
-    if(modified && currentWork && currentWork===shownPending && s.works[currentWork]?.status!=='pending') drawWork();
-    if (planChanged && currentWork) refreshOpenNoonChecklist();
-    const familyChanged=previousState!==familyEntries.map(e=>familyKey(e)+e.status).join('|');
-    if(familyChanged && session.role==='child')await cacheChildRecords(session,familyEntries);
-    if((planChanged||modified||session.role==='child'&&familyChanged) && ['home','history','parent'].includes(tab) && !['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName)) refreshTaskViews();
-  } catch(error){
+    if(session.token!==familySession?.token)return;
+    startWorkUploads(session,groups);
+    if(changed)await cacheChildRecords(session,list);
+    if(changed||modified){
+      if(currentWork&&s.works[currentWork]&&!editableWork(s.works[currentWork]))drawWork();
+      refreshGrowthViews();
+    }
+  }catch(error){
+    if(session.token!==familySession?.token)return;
     if(error.status===401)familyReauth=true;
-    familyStatus=(familyHasFetched?'上次读取的结果可能已变化。':'')+error.message+'；联网后会自动重试';
-  } finally {updateFamilyPanels()}
+    familyStatus=(familyHasFetched?'显示上次读取的作业。':'')+error.message+'；联网后会自动重试';
+  }finally{updateFamilyPanels()}
 }
 function familyDetails(index) {
   requireParent();
@@ -1321,6 +1455,7 @@ async function familyReview(pass) {
   feedback.textContent='正在保存审核结果…';
   try {
     const session=familySession;
+    if(!entry.growthEpoch){await syncGrowthNow(session);entry.growthEpoch=sharedGrowth()?.epoch}
     if(!entry.growthEpoch||entry.growthEpoch!==sharedGrowth()?.epoch)throw Error('请同步家庭成长档案后，重新打开这份作业审核');
     const saved=await familyParentPost('/api/reviews',{key:entry.key,submittedAt:entry.submittedAt,pass,note,epoch:entry.growthEpoch});
     if(saved.growth)await growthStore(session,v=>takeGrowthSnapshot(v,saved.growth,entry.growthEpoch));
@@ -1332,7 +1467,12 @@ async function familyReview(pass) {
     syncFamily();
   } finally {familyWorking=false}
 }
-setInterval(()=>{if(!document.hidden&&familySession&&!familyFlight)syncFamily()},20000);
+setInterval(()=>{
+  if(document.hidden||!familySession)return;
+  if(!familyFlight)syncReviewList();
+  if(!taskSyncFlight)syncTaskPlanNow();
+  if(!growthFlight)syncGrowthNow(familySession);
+},20000);
 window.addEventListener('online',syncFamily);
 window.addEventListener('focus',syncFamily);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncFamily()});
